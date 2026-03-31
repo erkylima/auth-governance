@@ -1,0 +1,44 @@
+# .gitignore para auth-governance
+# Ignora arquivos e pastas sensíveis, temporários e de build
+
+# Arquivos de senha e segredos
+linux-ad-infra/secrets/
+
+# Dados persistentes e bancos de dados
+linux-ad-infra/data/
+
+# Arquivos de configuração customizados (exemplo)
+linux-ad-infra/config/samba/smb.conf
+
+# Arquivos de log
+*.log
+
+# Arquivos temporários do sistema
+*.swp
+*.swo
+*~
+
+# Arquivos de backup do editor
+*.bak
+
+# Diretórios de volumes Docker (se não forem versionados)
+volumes/
+
+# Certificados autoassinados
+linux-ad-infra/data/cockpit/ws-certs.d/
+
+# Arquivos do sistema operacional
+.DS_Store
+Thumbs.db
+
+# Outros arquivos temporários
+__pycache__/
+*.pyc
+
+# Ignora arquivos de build e cache
+node_modules/
+dist/
+build/
+
+# Ignora arquivos do VSCode
+.vscode/

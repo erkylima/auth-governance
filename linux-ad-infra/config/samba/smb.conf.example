@@ -1,0 +1,190 @@
+# ============================================
+# Samba Configuration Example
+# Linux Enterprise Domain Controller
+# ============================================
+
+[global]
+    # Identificação do Domínio
+    workgroup = LINUXENTERPRISE
+    realm = LINUXENTERPRISE.LOCAL
+    netbios name = DCLINUXENT
+    server role = active directory domain controller
+    server services = s3fs, rpc, nbt, wrepl, ldap, cldap, kdc, drepl, winbindd, ntp_signd, kcc, dnsupdate
+    
+    # Configurações de Log
+    log level = 2
+    log file = /var/log/samba/log.%m
+    max log size = 50
+    
+    # Configurações de Segurança
+    security = ADS
+    encrypt passwords = yes
+    obey pam restrictions = yes
+    unix password sync = yes
+    
+    # Configurações de Autenticação
+    passdb backend = tdbsam
+    pam password change = yes
+    map to guest = bad user
+    
+    # Configurações de Rede
+    interfaces = eth0
+    bind interfaces only = yes
+    
+    # Configurações de DNS
+    dns forwarder = 8.8.8.8
+    
+    # Configurações de Kerberos
+    dedicated keytab file = FILE:/etc/krb5.keytab
+    kerberos method = secrets and keytab
+    
+    # Configurações de LDAP
+    ldap server require strong auth = no
+    
+    # Configurações de Compatibilidade
+    client min protocol = SMB2
+    client max protocol = SMB3
+    server min protocol = SMB2
+    server max protocol = SMB3
+    
+    # Configurações de Performance
+    aio read size = 1
+    aio write size = 1
+    use sendfile = true
+    
+    # Configurações de Tuning
+    socket options = TCP_NODELAY IPTOS_LOWDELAY SO_RCVBUF=65536 SO_SNDBUF=65536
+    read raw = yes
+    write raw = yes
+    
+    # Configurações de Domain Controller
+    domain logons = yes
+    domain master = yes
+    local master = yes
+    preferred master = yes
+    os level = 255
+    
+    # Configurações de Winbind (para integração Linux)
+    winbind enum users = yes
+    winbind enum groups = yes
+    winbind use default domain = yes
+    winbind refresh tickets = yes
+    winbind offline logon = yes
+    
+    # Configurações de Idmap
+    idmap config * : backend = tdb
+    idmap config * : range = 10000-19999
+    idmap config LINUXENTERPRISE : backend = rid
+    idmap config LINUXENTERPRISE : range = 20000-29999
+    
+    # Configurações de Template (para novos usuários)
+    template shell = /bin/bash
+    template homedir = /home/%U
+    
+    # Configurações de Printer
+    load printers = no
+    printing = bsd
+    printcap name = /dev/null
+    disable spoolss = yes
+    
+    # Configurações de Sysvol
+    path = /var/lib/samba/sysvol
+    read only = no
+
+# ============================================
+# Compartilhamentos Padrão
+# ============================================
+
+[homes]
+    comment = Home Directories
+    path = /shares/homes/%U
+    valid users = %S
+    read only = no
+    create mask = 0700
+    directory mask = 0700
+    browseable = no
+
+[public]
+    comment = Public Share
+    path = /shares/public
+    read only = no
+    guest ok = yes
+    create mask = 0777
+    directory mask = 0777
+    browseable = yes
+
+[departments]
+    comment = Department Shares
+    path = /shares/departments
+    valid users = @"Domain Users"
+    read only = no
+    create mask = 0770
+    directory mask = 0770
+    force group = "Domain Users"
+    browseable = yes
+
+[software]
+    comment = Software Repository
+    path = /shares/software
+    read only = yes
+    guest ok = yes
+    browseable = yes
+
+[backup]
+    comment = Backup Storage
+    path = /shares/backup
+    valid users = @"Domain Admins", @"Backup Operators"
+    read only = no
+    create mask = 0770
+    directory mask = 0770
+    browseable = no
+
+# ============================================
+# Compartilhamentos Específicos por Departamento
+# ============================================
+
+[finance]
+    comment = Finance Department
+    path = /shares/departments/finance
+    valid users = @"Finance Team"
+    read only = no
+    create mask = 0770
+    directory mask = 0770
+    force group = "Finance Team"
+    browseable = yes
+
+[development]
+    comment = Development Team
+    path = /shares/departments/development
+    valid users = @"Developers"
+    read only = no
+    create mask = 0770
+    directory mask = 0770
+    force group = "Developers"
+    browseable = yes
+
+[hr]
+    comment = Human Resources
+    path = /shares/departments/hr
+    valid users = @"HR Team"
+    read only = no
+    create mask = 0770
+    directory mask = 0770
+    force group = "HR Team"
+    browseable = yes
+
+# ============================================
+# Compartilhamentos de Sistema
+# ============================================
+
+[netlogon]
+    comment = Network Logon Service
+    path = /var/lib/samba/sysvol/linuxenterprise.local/scripts
+    read only = no
+    browsable = no
+
+[sysvol]
+    comment = SYSVOL Share
+    path = /var/lib/samba/sysvol
+    read only = no
+    browsable = no

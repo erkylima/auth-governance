@@ -1,0 +1,251 @@
+# 🐧 LINUX ENTERPRISE AUTHENTICATION INFRASTRUCTURE
+# Docker Compose para Samba4 Active Directory em ambiente Linux
+
+
+services:
+  # ============================================
+  # 1. SAMBA4 ACTIVE DIRECTORY DOMAIN CONTROLLER
+  # ============================================
+  samba-dc:
+    image: nowsci/samba-domain:latest
+    container_name: samba-domain-controller
+    hostname: dc.linuxenterprise.local
+    environment:
+      # Configuração do Domínio
+      - SAMBA_DOMAIN=LINUXENTERPRISE
+      - SAMBA_REALM=LINUXENTERPRISE.LOCAL
+      - SAMBA_ADMIN_PASSWORD_FILE=/run/secrets/samba_admin_password
+      
+      # Configurações Técnicas
+      - SAMBA_DNS_BACKEND=SAMBA_INTERNAL
+      - SAMBA_NOCOMPRESSION=false
+      - SAMBA_HOST_IP=172.30.0.10
+      - SAMBA_LOG_LEVEL=2
+      
+      # Configurações de Rede
+      - SAMBA_INTERFACES=eth0
+      - SAMBA_DNS_FORWARDER=8.8.8.8
+      
+      # Configurações de Segurança
+      - SAMBA_SERVER_ROLE=active directory domain controller
+      - SAMBA_SERVER_SERVICES=ldap,ldaps,krb5,krb5i,krb5p
+    volumes:
+      # Dados Persistentes
+      - ./linux-ad-infra/data/samba:/var/lib/samba
+      - ./linux-ad-infra/data/sysvol:/var/lib/samba/sysvol
+      
+      # Configurações
+      - ./linux-ad-infra/config/samba:/etc/samba
+      
+      # Scripts
+      - ./linux-ad-infra/scripts:/scripts
+    ports:
+      # Serviços Essenciais
+      - "53:53"           # DNS Server
+      - "53:53/udp"       # DNS Server (UDP)
+      - "88:88"           # Kerberos Authentication
+      - "88:88/udp"       # Kerberos Authentication (UDP)
+      - "135:135"         # RPC Endpoint Mapper
+      
+      # Serviços NetBIOS (para compatibilidade)
+      - "137:137/udp"     # NetBIOS Name Service
+      - "138:138/udp"     # NetBIOS Datagram Service
+      - "139:139"         # NetBIOS Session Service
+      
+      # LDAP Services
+      - "389:389"         # LDAP
+      - "389:389/udp"     # LDAP (UDP)
+      - "636:636"         # LDAPS (SSL)
+      
+      # SMB/CIFS Services
+      - "445:445"         # SMB over TCP
+      
+      # Kerberos Password Services
+      - "464:464"         # Kerberos Password Change
+      - "464:464/udp"     # Kerberos Password Change (UDP)
+      
+      # Global Catalog (para grandes domínios)
+      - "3268:3268"       # Global Catalog LDAP
+      - "3269:3269"       # Global Catalog LDAPS
+    networks:
+      linux-ad-network:
+        ipv4_address: 172.30.0.10
+    dns:
+      - 172.30.0.10  # Usa o próprio DC como DNS
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "smbclient", "-L", "localhost", "-U", "administrator%$$(cat /run/secrets/samba_admin_password)"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 60s
+
+  # ============================================
+  # 2. SAMBA FILE SERVER (Compartilhamentos)
+  # ============================================
+  samba-fileserver:
+    image: helgeklein/samba-ad-domain-file-server.dc:latest
+    container_name: samba-file-server
+    hostname: fileserver.linuxenterprise.local
+    environment:
+      - REALM=LINUXENTERPRISE.LOCAL
+      - DOMAIN=LINUXENTERPRISE
+      - ADMIN_PASS_FILE=/run/secrets/samba_admin_password
+      - HOST_IP=172.30.0.20
+      - ROLE=member server
+    volumes:
+      # Compartilhamentos
+      - ./linux-ad-infra/data/shares:/shares
+      
+      # Configurações de Shares
+      - ./linux-ad-infra/config/shares:/etc/samba/shares.conf.d
+      
+      # Scripts
+      - ./linux-ad-infra/scripts:/scripts
+    ports:
+      - "1390:139"        # SMB (NetBIOS)
+      - "4450:445"        # SMB over TCP
+    networks:
+      linux-ad-network:
+        ipv4_address: 172.30.0.20
+    depends_on:
+      - samba-dc
+    restart: unless-stopped
+    command: >
+      bash -c "
+      echo '🔧 Configurando File Server...' &&
+      
+      # Aguardar DC estar pronto
+      until smbclient -L samba-dc -U administrator%\"$$(cat /run/secrets/samba_admin_password)\" > /dev/null 2>&1; do
+        echo '⏳ Aguardando Domain Controller...' &&
+        sleep 10
+      done
+      
+      # Configurar shares
+      echo '📁 Configurando compartilhamentos...' &&
+      for share_conf in /etc/samba/shares.conf.d/*.conf; do
+        if [ -f "\$share_conf" ]; then
+          echo "Incluindo: \$share_conf"
+          cat "\$share_conf" >> /etc/samba/smb.conf
+        fi
+      done
+      
+      # Iniciar servidor Samba
+      echo '🚀 Iniciando Samba File Server...' &&
+      exec smbd --foreground --no-process-group
+      "
+
+  # ============================================
+  # 3. WEBMIN - Administração Web Linux
+  # ============================================
+  webmin:
+    image: coderitter/webmin:2.105
+    container_name: webmin-admin
+    environment:
+      - WEBMIN_PASSWORD_FILE=/run/secrets/webmin_password
+      - WEBMIN_SSL=1
+      - WEBMIN_REFERERS=
+    volumes:
+      - ./linux-ad-infra/data/webmin:/etc/webmin
+      - ./linux-ad-infra/config/webmin:/etc/webmin/config
+      - /etc/localtime:/etc/localtime:ro
+    ports:
+      - "10000:10000"
+    networks:
+      linux-ad-network:
+        ipv4_address: 172.30.0.30
+    depends_on:
+      - samba-dc
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "https://localhost:10000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  # ============================================
+  # 4. COCKPIT - Dashboard Moderno Linux
+  # ============================================
+  cockpit:
+    image: quay.io/cockpit/ws:latest
+    container_name: cockpit-dashboard
+    ports:
+      - "9090:9090"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./linux-ad-infra/data/cockpit:/etc/cockpit
+      - /etc/localtime:/etc/localtime:ro
+    networks:
+      linux-ad-network:
+        ipv4_address: 172.30.0.40
+    restart: unless-stopped
+
+  # ============================================
+  # 5. PHPLDAPADMIN - Interface Web LDAP
+  # ============================================
+  phpldapadmin:
+    image: osixia/phpldapadmin:latest
+    container_name: phpldapadmin
+    environment:
+      - PHPLDAPADMIN_LDAP_HOSTS=samba-dc
+      - PHPLDAPADMIN_HTTPS=false
+      - PHPLDAPADMIN_SERVER_PATH=
+    ports:
+      - "8080:80"
+    networks:
+      linux-ad-network:
+        ipv4_address: 172.30.0.50
+    depends_on:
+      - samba-dc
+    restart: unless-stopped
+
+  # ============================================
+  # 6. KEYCLOAK (Opcional) - SSO Moderno
+  # ============================================
+  keycloak:
+    image: quay.io/keycloak/keycloak:latest
+    container_name: keycloak-idp
+    environment:
+      - KEYCLOAK_ADMIN=admin
+      - KEYCLOAK_ADMIN_PASSWORD_FILE=/run/secrets/keycloak_admin_password
+      - KC_HOSTNAME=localhost
+      - KC_HOSTNAME_PORT=8081
+      - KC_HTTP_ENABLED=true
+      - KC_PROXY=edge
+      - KC_DB=dev-file
+    volumes:
+      - ./linux-ad-infra/data/keycloak:/opt/keycloak/data
+      - ./linux-ad-infra/scripts/keycloak:/opt/keycloak/scripts
+    ports:
+      - "8081:8080"
+    networks:
+      linux-ad-network:
+        ipv4_address: 172.30.0.60
+    depends_on:
+      - samba-dc
+    restart: unless-stopped
+    command: start-dev
+
+networks:
+  linux-ad-network:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/16
+          gateway: 172.30.0.1
+
+secrets:
+  samba_admin_password:
+    file: ./linux-ad-infra/secrets/samba_admin_password.txt
+  webmin_password:
+    file: ./linux-ad-infra/secrets/webmin_password.txt
+  keycloak_admin_password:
+    file: ./linux-ad-infra/secrets/keycloak_admin_password.txt
+
+volumes:
+  samba-data:
+  sysvol-data:
+  shares-data:
+  webmin-data:
+  cockpit-data:
+  keycloak-data:
